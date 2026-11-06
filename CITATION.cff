@@ -1,0 +1,12 @@
+# How to cite this project. GitHub shows it as "Cite this repository"; Zenodo reads it too.
+# Format: https://citation-file-format.github.io (qa/audit.sh validates it against the schema)
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+type: software
+title: my_project
+authors:
+  - given-names: Milos
+    family-names: Vujasinovic
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/<user>/<repo>

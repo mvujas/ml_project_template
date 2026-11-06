@@ -1,0 +1,30 @@
+# Keeps the actions in .github/workflows and the packages in uv.lock up to date: one pull request a
+# month for each, with every update. Actions are pinned to the new release's commit SHA.
+# It leaves alone what uv.lock cannot hold, each pinned exactly by hand: uv (pyproject.toml's
+# required-version and each setup-uv step's `version`), Python (.python-version), the build backend
+# (pyproject.toml's [build-system] and build constraints) and the runner (`runs-on`). README.md
+# (Pinned versions) says how to move them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Only releases at least a week old, so a compromised release is likely caught before it lands.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    # uv.lock only: the >= bounds in pyproject.toml stay the minimums they are.
+    versioning-strategy: lockfile-only
+    groups:
+      python:
+        patterns: ["*"]

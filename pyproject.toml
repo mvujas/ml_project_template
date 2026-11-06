@@ -1,0 +1,307 @@
+[build-system]
+# Exactly one version, checked against the hashes in [tool.uv] build-constraint-dependencies below:
+# builds happen in an environment of their own, which uv.lock does not cover. Neither Dependabot nor
+# `uv lock --upgrade` moves it: README.md (Pinned versions) says how.
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "my_project"
+version = "0.1.0"
+description = "One-line description of the project."
+readme = "README.md"
+authors = [{ name = "Milos Vujasinovic" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14" # uv and CI use the version in .python-version
+dependencies = []
+
+# uv.lock pins the packages: those below and everything they need, each with its hashes. The bounds
+# here are only minimums. `uv add` updates both. What uv.lock cannot pin is pinned exactly
+# elsewhere: uv in [tool.uv], Python in .python-version, the build backend in [build-system].
+# `uv sync` installs the project (editable) and the dev group, uv's default, in .venv: local work,
+# the pre-commit hook and the Claude Code hooks need it. The other groups are tools, run from
+# uv.lock in an environment of their own, so neither `uv sync` nor .venv grows with them:
+#   release    twine, which publish.yml runs on what it builds
+#   tools      qa/audit.sh: zizmor, actionlint, shellcheck and check-jsonschema
+#   notebooks  uv run --locked --isolated --only-group notebooks nbstripout NOTEBOOK...
+# CI lint job:  uv sync --locked    (mypy needs the project's dependencies, and pytest, which the
+#                                    tests import)
+# CI test job:  uv sync --locked --no-default-groups --group test
+[dependency-groups]
+lint = [
+    "ruff>=0.17.3",
+    "mypy>=2.4.1",
+    "pylint>=4.1.3",
+    "import-linter>=2.15",
+]
+test = ["pytest>=9.2.0"]
+dev = [{ include-group = "lint" }, { include-group = "test" }]
+release = ["twine>=7.0.0"]
+tools = [
+    "zizmor>=1.32.0",
+    "actionlint-py>=1.7.12.25",
+    "shellcheck-py>=0.11.0.1",
+    "check-jsonschema>=0.39.0", # dependabot.yml and CITATION.cff, against the schemas it ships
+    # actionlint-py comes only as source, and builds here, from these: see [tool.uv]
+    "setuptools>=84.2.1",
+    "wheel>=0.48.0",
+    "requests>=2.34.2",
+    "semver>=3.1.0",
+]
+notebooks = ["nbstripout>=0.9.1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Every file under src/ that git tracks must be in the wheel, as it is there: qa/test_wheel.sh
+# checks it, so a subpackage or data file the build leaves out fails CI, not a user's import. One
+# that should not ship goes here, with why, as a pattern relative to src/ (** for any depth), e.g.
+# "my_project/fixtures/**".
+[tool.qa]
+wheel-exclude = []
+
+# --- uv: its own version, Python's, and the builds ------------------------------------------
+[tool.uv]
+# This uv only, locally and in CI, where each astral-sh/setup-uv step in .github/workflows gives
+# the same `version`: uv writes uv.lock, picks Python's build and builds the package, so another
+# uv could do each differently. Any other uv stops at once. README.md (Pinned versions) says how
+# to move it.
+required-version = "==0.13.6"
+# Only the Pythons uv installs, never Homebrew's, conda's or the system's: the same build of the
+# version in .python-version everywhere. The first `uv sync` downloads it (about 30 MB).
+python-preference = "only-managed"
+# The build environment's setuptools, the version [build-system] requires, checked against these
+# hashes (its wheel's and sdist's). `uv build` and the editable install in .venv both use it, and
+# so does every package uv builds from source: one that needs another setuptools fails to build
+# until you move this pin.
+build-constraint-dependencies = [
+    { requirement = "setuptools==84.2.1", hashes = [
+        "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+        "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc",
+    ] },
+]
+# actionlint-py is published only as source. In a build environment of its own, the tools it
+# builds with (setuptools, wheel, requests, semver and theirs) would float, so it builds in the
+# tools group's environment instead, with the versions uv.lock pins there. Its metadata is given
+# below, so that `uv lock` need not build it.
+no-build-isolation-package = ["actionlint-py"]
+# For the torch example below:
+# conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]] # each extra locks its own torch
+
+# What actionlint-py's metadata says, for every version: no dependencies. Its version comes from
+# the index, so Dependabot can still move it.
+[[tool.uv.dependency-metadata]]
+name = "actionlint-py"
+requires-dist = []
+
+# --- torch: CPU wheels in CI, CUDA on GPU machines ------------------------------------------
+# PyPI's torch is built with CUDA on Linux and CPU-only on macOS and Windows, so plain `uv sync`
+# gives a Linux GPU machine CUDA and a Mac the usual build. CI has no GPU, and PyPI's Linux torch
+# pulls in several GB of CUDA libraries, so the cpu extra takes the CPU-only build. CI uses it
+# once you add it to the workflows' `uv sync` and qa/test_wheel.sh lines, as README.md
+# (Dependencies) says:
+#   uv sync --locked --extra cpu
+# The cu132 extra takes PyTorch's own CUDA 13.2 build, for Windows or to pin a CUDA version (Linux
+# and Windows only). To use this, add "torch>=2.15" to `dependencies`, uncomment the lines
+# below and the `conflicts` line in [tool.uv] above, then run `uv lock` and `uv sync`.
+# torchvision, torchaudio and other packages built against torch need the same: add each to
+# `dependencies` and both extras, and give it a source line like torch's, or uv takes PyPI's build
+# of it, made for PyPI's torch. Details:
+# https://docs.astral.sh/uv/guides/integration/pytorch/
+# [project.optional-dependencies]
+# cpu = ["torch>=2.15"]
+# cu132 = ["torch>=2.15"]
+#
+# [tool.uv.sources]
+# torch = [{ index = "pytorch-cpu", extra = "cpu" }, { index = "pytorch-cu132", extra = "cu132" }]
+#
+# # explicit: only the packages sourced from them above come from these indexes
+# [[tool.uv.index]]
+# name = "pytorch-cpu"
+# url = "https://download.pytorch.org/whl/cpu"
+# explicit = true
+#
+# [[tool.uv.index]]
+# name = "pytorch-cu132"
+# url = "https://download.pytorch.org/whl/cu132"
+# explicit = true
+
+# --- Pytest ---------------------------------------------------------------------------------
+[tool.pytest]
+# Plain `pytest` (and qa/test.sh) runs unit tests only. Benchmarks run on demand:
+#   pytest tests/benchmarks
+testpaths = ["tests/unit"]
+# Import the package from this checkout's src/, ahead of any installed copy, so the tests run this
+# tree's code even when the package is not installed, or is installed editable from another
+# checkout (a git worktree sharing the main checkout's .venv, say).
+pythonpath = ["src"]
+# -ra: the summary lists every test that did not pass, skipped and xfailed ones included, with why.
+addopts = ["--import-mode=importlib", "-ra"]
+strict = true
+# A warning attributed to this package or its tests fails the test; the rest are only listed.
+# Python attributes a warning to the line its stacklevel points at, so a library's warning about a
+# call made here counts as this package's. Deprecations don't fail, however attributed (later
+# entries win): a dependency update can bring one in at any time.
+filterwarnings = [
+    "error:::(my_project|tests)(\\.|$)",
+    "always::DeprecationWarning",
+    "always::PendingDeprecationWarning",
+    "default::FutureWarning",
+]
+
+# --- Mypy -----------------------------------------------------------------------------------
+# Run by qa/lint.sh, which passes it every .py file in the working tree or the commit.
+[tool.mypy]
+python_version = "3.14"
+strict = true
+mypy_path = "src,scripts" # scripts/x.py is module x, so scripts can import their siblings
+explicit_package_bases = true # tests/unit/x.py is module tests.unit.x, so names never collide
+# Two strict checks off, both noise with ML libraries: every torch module call
+# (`return self.fc(x)`) returns Any, and many research libraries are untyped. Our own functions
+# still must be fully annotated.
+warn_return_any = false
+disallow_untyped_calls = false
+# Checks strict leaves off, each for a bug class, all quiet on typical research code: code that can
+# never run, a condition that is always true or false, and a match that misses a case.
+warn_unreachable = true
+enable_error_code = ["redundant-expr", "truthy-bool", "truthy-iterable", "exhaustive-match"]
+
+# For an untyped dependency whose classes you subclass, follow its imports anyway. That keeps its
+# classes real, so subclasses are checked against its method signatures instead of subclassing Any:
+# [[tool.mypy.overrides]]
+# module = ["somelib", "somelib.*"]
+# follow_untyped_imports = true
+
+# --- Ruff: style, imports, bugs, function limits, docstrings --------------------------------
+[tool.ruff]
+line-length = 100
+src = ["src", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E",       # pycodestyle errors
+    "W",       # pycodestyle warnings
+    "F",       # pyflakes
+    "I",       # isort
+    "N",       # pep8-naming
+    "B",       # flake8-bugbear
+    "C4",      # flake8-comprehensions
+    "SIM",     # flake8-simplify
+    "UP",      # pyupgrade
+    "RUF",     # ruff-specific
+    "C90",     # mccabe cyclomatic complexity
+    "D",       # pydocstyle, NumPy convention (below)
+    "NPY",     # NumPy: deprecated names, and the legacy global random state (np.random.seed)
+    "PT",      # flake8-pytest-style
+    "RET",     # flake8-return, without its style-only rules (below)
+    "PIE",     # flake8-pie
+    "PERF",    # Perflint
+    "PTH",     # flake8-use-pathlib
+    "FURB",    # refurb
+    # Function limits ported from pylint: stable in ruff and counted the same way.
+    "PLR0911", # too-many-return-statements
+    "PLR0912", # too-many-branches
+    "PLR0913", # too-many-arguments
+    "PLR0915", # too-many-statements
+    "PLR0917", # too-many-positional-arguments
+]
+# Rules that fire on reasonable code, as a sample of research code showed:
+ignore = [
+    "PT006",  # parametrize("a,b", ...): the form pytest's own docs use
+    "PTH123", # open(path): no worse than Path(path).open()
+    "RET504", # x = layer(x); return x: torch's forward() style, and a name for the result
+    "RET505", # else after return, raise, continue or break: a matter of taste
+    "RET506",
+    "RET507",
+    "RET508",
+]
+
+# 10 is McCabe's own threshold (1976), the one NIST SP 500-235 recommends, and ruff's default.
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+# NumPy style, as in NumPy, SciPy and most of the scientific Python stack. The convention turns
+# off the rules that conflict with it. Pylint checks that docstrings match signatures (below).
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+# Research code follows the paper's notation: X, W1, X_train, and F for torch.nn.functional.
+[tool.ruff.lint.pep8-naming]
+extend-ignore-names = ["[A-Z]", "[A-Z][0-9]*", "[A-Z]_*"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test names say what they check; test modules still need a docstring. The same goes for the
+# guardrail tests (qa/selftest.sh), and for the init script's, which go when it runs.
+"tests/**" = ["D101", "D102", "D103"]
+"qa/tests/**" = ["D101", "D102", "D103"]
+".github/template/test_*" = ["D101", "D102", "D103"]
+# Notebooks are for exploration; code that matters moves to src/. Their markdown cells stand in for
+# docstrings, and cells run at module level, so every variable is a global (N816: no mixedCase).
+"*.ipynb" = ["D1", "N816"]
+
+# Function and file limits, here and in [tool.pylint.*] below: pylint's defaults, which ruff
+# shares; SonarQube also uses 1000 lines for file length. They are the common Python baseline;
+# tighten here, not per file.
+[tool.ruff.lint.pylint]
+max-returns = 6
+max-branches = 12
+max-args = 5
+max-statements = 50
+max-positional-args = 5
+
+# --- Pylint: what Ruff cannot check the same way --------------------------------------------
+# Ruff has no file-length rule. Its too-many-locals (PLR0914) and too-many-nested-blocks (PLR1702)
+# are preview-only and count differently: ruff leaves arguments and loop variables out of locals,
+# so it flags far fewer functions, and it counts `with` blocks as nesting where pylint does not.
+# Ruff's checks that docstrings match signatures are preview-only and cannot report an
+# undocumented parameter, so pylint's docparams extension does that.
+[tool.pylint.main]
+py-version = "3.14"
+load-plugins = ["pylint.extensions.docparams"]
+
+[tool.pylint."messages control"]
+disable = ["all"]
+enable = [
+    "too-many-lines",
+    "too-many-locals",
+    "too-many-nested-blocks",
+    # Docstrings must match signatures. Types are left out: they live in annotations, which mypy
+    # checks.
+    "missing-any-param-doc",
+    "missing-param-doc",
+    "differing-param-doc",
+    "multiple-constructor-doc",
+    "missing-return-doc",
+    "redundant-returns-doc",
+    "missing-yield-doc",
+    "redundant-yields-doc",
+    "missing-raises-doc",
+]
+
+[tool.pylint.format]
+max-module-lines = 1000
+
+[tool.pylint.design]
+max-locals = 15
+max-nested-blocks = 5
+
+# Names pylint treats as private and skips. Unlike its default (^_), __init__ is checked: NumPy
+# style documents constructor parameters in the class docstring, so they are checked there.
+[tool.pylint.basic]
+no-docstring-rgx = "^_(?!_init__$)"
+
+# Every parameter, return, yield and raised exception must be documented. Parameters and raises
+# are checked only in functions that have a docstring; returns and yields in every public
+# function, including overrides and nested functions, which Ruff lets go without. Not in tests/
+# (nor in the guardrail tests, qa/tests/ and .github/template/test_*): qa/lint.sh turns these
+# checks off there, since a fixture's name and type say what it returns, and the fixtures a test
+# takes are not parameters to document.
+[tool.pylint.parameter_documentation]
+default-docstring-type = "numpy"
+accept-no-param-doc = false
+accept-no-return-doc = false
+accept-no-yields-doc = false
+accept-no-raise-doc = false
+
+# Import Linter is configured in .importlinter (it takes precedence over this file).

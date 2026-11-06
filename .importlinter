@@ -1,0 +1,4 @@
+# Architecture contracts. CI runs `import-linter lint` with PYTHONPATH=src, so the package does
+# not need to be installed. This file wins over [tool.importlinter] in pyproject.toml.
+[importlinter]
+root_package = my_project

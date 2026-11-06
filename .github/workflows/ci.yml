@@ -1,0 +1,114 @@
+# Lint and unit tests, as parallel jobs on pull requests and pushes to main. The checks themselves
+# live in qa/lint.sh and qa/test.sh, which the Claude Code Stop hook also runs (the git pre-commit
+# hook runs qa/lint.sh only), so they cannot drift apart. The test job also builds the sdist and
+# the wheel twice and checks both builds are the same, byte for byte (qa/build.sh), then tests the
+# wheel, installed (qa/test_wheel.sh), as publish.yml does before an upload. Benchmarks
+# (tests/benchmarks) run on demand only. A third job, guardrails, tests the checks and hooks
+# themselves (qa/selftest.sh); a fourth, audit, lints the workflows and shell scripts
+# (qa/audit.sh).
+#
+# Every job runs on one Ubuntu release, named, not ubuntu-latest, which GitHub moves to each new
+# one; and with the uv pyproject.toml requires. README.md (Pinned versions) says how to move both.
+name: CI
+
+on:
+  push:
+    branches: [main]  # other branches are checked by their pull request, not twice
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a branch or pull request cancels its run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv installs the Python in .python-version. The cache holds downloaded packages, keyed on
+      # the lock.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      # The project is installed so mypy checks against its real dependencies. The dev group (uv's
+      # default), not lint, because mypy also checks the tests, which import pytest. --locked: a
+      # uv.lock out of step with pyproject.toml fails the job instead of being redone here.
+      - run: uv sync --locked
+      # On GitHub Actions, qa/lint.sh shows ruff's findings as annotations on the diff.
+      - name: Lint (ruff, ruff format, mypy, import-linter, pylint, no suppressions, notebooks, sizes)
+        run: uv run --no-sync qa/lint.sh  # --no-sync: the environment synced above, as is
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv installs the Python in .python-version. The cache holds downloaded packages, keyed on
+      # the lock.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --no-default-groups --group test
+      - name: Unit tests
+        run: uv run --no-sync qa/test.sh
+      # The package as built, not src/: built twice, the same both times, with the wheel built from
+      # the sdist; then the wheel must hold every file under src/ and pass the unit tests,
+      # installed. A build that leaves code out fails here, not at release.
+      - name: Build, reproducibly, and test the wheel
+        run: |
+          qa/build.sh "$RUNNER_TEMP/dist"
+          qa/test_wheel.sh "$RUNNER_TEMP"/dist/*.whl
+
+  # Tests of the checks and hooks themselves: each lint check, the git and Claude Code hooks, and
+  # the template's init script while it is here. They run every tool, so they need the dev group.
+  guardrails:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv installs the Python in .python-version. The cache holds downloaded packages, keyed on
+      # the lock.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: Guardrail tests (qa/tests, and .github/template while it exists)
+        run: uv run --no-sync qa/selftest.sh
+
+  # The workflows, the shell scripts, dependabot.yml and CITATION.cff, linted by zizmor,
+  # actionlint, shellcheck and check-jsonschema, at the versions uv.lock pins. qa/audit.sh
+  # installs them in an environment of its own.
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The cache holds downloaded packages, keyed on the lock, and the actionlint-py built from
+      # them.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Audit (zizmor, actionlint, shellcheck, check-jsonschema)
+        run: qa/audit.sh

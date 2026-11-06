@@ -1,0 +1,115 @@
+# Replaces the template's placeholders in a repository made from it with "Use this template": on
+# the new repository's first push, runs .github/template/init_project.py, checks the result with
+# qa/lint.sh and qa/test.sh, and commits it as "Template init". If the checks fail, nothing is
+# committed: the push with this workflow's token starts no other workflow, so CI never checks that
+# commit, and this is the only check it gets. The run's summary lists what is left to do by hand.
+# The script deletes itself, so later runs stop at the guard; delete this file once it has run, if
+# you like. See README.md, "Using this template".
+#
+# It must never run in the template itself, which is pushed before it is marked as a template: the
+# guard step asks GitHub whether this repository was generated from a template.
+#
+# Two jobs: init runs the project's code and tools, with a read-only token; commit only applies
+# init's changes and pushes them, so the token that can push never meets that code. This file must
+# hold no placeholder: the workflow token cannot push a change to a workflow.
+name: Template init
+
+on:
+  push:
+
+permissions: {}
+
+jobs:
+  init:
+    # The default branch only. Once the template is marked as one, it skips this job outright.
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && !github.event.repository.is_template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      init: ${{ steps.guard.outputs.init }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check this repository was generated from a template
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f .github/template/init_project.py ]; then
+            echo "Already initialized: nothing to do."
+            exit 0
+          fi
+          template=$(gh api "repos/$GITHUB_REPOSITORY" \
+            --jq '.template_repository.full_name // empty')
+          if [ -z "$template" ]; then
+            echo "Not generated from a template: nothing to do."
+            exit 0
+          fi
+          echo "Generated from $template."
+          echo "init=true" >>"$GITHUB_OUTPUT"
+      # uv runs the script with the Python in .python-version, and the script runs `uv lock`, so
+      # the commit has a uv.lock that matches the new name.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: steps.guard.outputs.init == 'true'
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: false  # a single run: nothing to reuse
+      # --summary: the run's page lists what is left to do by hand, since the README's list goes
+      # with its template section.
+      - name: Replace the placeholders
+        if: steps.guard.outputs.init == 'true'
+        env:
+          DESCRIPTION: ${{ github.event.repository.description }}
+        run: |
+          uv run --no-project .github/template/init_project.py --repo "$GITHUB_REPOSITORY" \
+            --description "$DESCRIPTION" --summary "$GITHUB_STEP_SUMMARY"
+      # --locked: the uv.lock the script left must match pyproject.toml, as CI will require.
+      - name: Check the result (lint, unit tests)
+        if: steps.guard.outputs.init == 'true'
+        run: |
+          uv sync --locked
+          qa/lint.sh
+          qa/test.sh
+      - name: Save the changes
+        if: steps.guard.outputs.init == 'true'
+        run: |
+          git add -A
+          git diff --cached --binary >"$RUNNER_TEMP/init.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.guard.outputs.init == 'true'
+        with:
+          name: init-patch
+          path: ${{ runner.temp }}/init.patch
+          retention-days: 1
+
+  commit:
+    needs: init
+    if: needs.init.outputs.init == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write  # to push the init commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Kept on purpose: the last step pushes with them. Only git runs in this job.
+          persist-credentials: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: init-patch
+          path: ${{ runner.temp }}
+      - name: Commit and push
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          git apply --index "$RUNNER_TEMP/init.patch"
+          git commit -m "Template init"
+          git push origin "HEAD:$GITHUB_REF"

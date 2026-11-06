@@ -1,0 +1,24 @@
+{
+  // The project's .venv, which uv creates (README.md, Setup).
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  // Ruff from .venv, the version uv.lock pins, so saving formats as qa/lint.sh checks; and
+  // pyproject.toml over any ruff settings of your own, for the same reason. ruff.path names it
+  // outright (the first that exists: macOS and Linux, then Windows), so neither the interpreter
+  // picked nor the extension's own ruff gets a say. Only while .venv is missing (run `uv sync`)
+  // does the extension fall back, through importStrategy, to the ruff it bundles.
+  "ruff.path": ["${workspaceFolder}/.venv/bin/ruff", "${workspaceFolder}/.venv/Scripts/ruff.exe"],
+  "ruff.importStrategy": "fromEnvironment",
+  "ruff.configurationPreference": "filesystemFirst",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports.ruff": "explicit"
+    },
+    "editor.rulers": [100]
+  },
+  "notebook.formatOnSave.enabled": true,
+  "notebook.codeActionsOnSave": {
+    "notebook.source.organizeImports": "explicit"
+  }
+}

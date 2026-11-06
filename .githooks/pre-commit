@@ -1,0 +1,28 @@
+#!/bin/sh
+# Runs qa/lint.sh on what is being committed and stops the commit if it fails.
+# Setup: see README.md.
+#
+# Checks a copy of the staged files, so unstaged edits and untracked files cannot make the result
+# differ from CI's.
+
+root=$(git rev-parse --show-toplevel)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' INT TERM
+
+# git reads the index being committed (GIT_INDEX_FILE, also for `commit -a` and `commit <paths>`),
+# so take the copy and the file list here, before leaving the repository.
+git checkout-index --all --prefix="$tmp/staged/" || exit 1
+git ls-files -z >"$tmp/files"
+git_dir=$(git rev-parse --absolute-git-dir)
+# qa/lint.sh runs the tools in the .venv of the tree it checks: this checkout's, if it has one (a
+# git worktree may not; then qa/lint.sh finds the main checkout's through GIT_DIR).
+if [ -d "$root/.venv" ]; then ln -s "$root/.venv" "$tmp/staged/.venv" || exit 1; fi
+cd "$tmp/staged" || exit 1
+
+# GIT_DIR, GIT_WORK_TREE: the large-file check asks git which files are LFS-tracked.
+# MYPY_CACHE_DIR: a cache that outlives the copy keeps torch fast.
+if ! GIT_DIR="$git_dir" GIT_WORK_TREE=. MYPY_CACHE_DIR="$root/.mypy_cache" qa/lint.sh "$tmp/files"; then
+    echo "pre-commit: lint failed, commit stopped." >&2
+    exit 1
+fi

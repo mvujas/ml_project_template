@@ -1,0 +1,99 @@
+# Publishes the package to PyPI when a GitHub release is published. Off by default: every job is
+# skipped unless the repository variable PYPI_PUBLISH is "true", so the template never publishes
+# by accident.
+#
+# To turn it on (Trusted Publishing: PyPI trusts this workflow, so no API token is stored):
+#   1. On PyPI, add a trusted publisher for this repository, workflow publish.yml, environment pypi
+#      (https://docs.pypi.org/trusted-publishers/). A pending publisher works before the first upload.
+#   2. In the repository settings, create the environment pypi. Required reviewers there make each
+#      upload wait for approval.
+#   3. Set the repository variable PYPI_PUBLISH to true (Settings > Secrets and variables > Actions).
+# Bump `version` in pyproject.toml before each release: PyPI rejects a version it already has. The
+# release tag must match it: v1.2.3 or 1.2.3 for version 1.2.3.
+#
+# Nothing is uploaded unless the release commit passes every check CI runs: qa/lint.sh, qa/test.sh,
+# the guardrail tests (qa/selftest.sh) and qa/audit.sh; builds the same twice (qa/build.sh); and
+# its wheel holds every file under src/ and, installed in a fresh environment, imports and passes
+# the unit tests (qa/test_wheel.sh). The build is dated by the release commit, so anyone can
+# rebuild the uploaded files from it, byte for byte, with qa/build.sh.
+# This file must hold no placeholder: the template's init commit cannot change a workflow.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+# Runs for the same release queue up rather than cancel: a cancelled upload can leave a release
+# half on PyPI.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  # Build and upload are separate jobs so that only the upload holds the token PyPI accepts.
+  build:
+    if: vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv builds with the Python in .python-version. No cache: a cache saved by another run, such
+      # as a pull request's, must not get into a release.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
+          enable-cache: false
+      # A release can be made from any commit, so CI's checks run again here, all of them, on
+      # exactly what is released.
+      - run: uv sync --locked
+      - name: Lint, unit tests, guardrail tests, audit
+        run: |
+          qa/lint.sh
+          qa/test.sh
+          qa/selftest.sh
+          qa/audit.sh
+      # sdist and wheel, into dist/, the wheel built from the sdist: twice, and the same both times.
+      # --no-sources (in qa/build.sh): built as any other build frontend would, without uv's
+      # [tool.uv.sources].
+      - name: Build, reproducibly
+        run: qa/build.sh dist
+      - name: Check the release tag matches the version built
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # A wheel's file name is name-version-..., with any - in the name turned into _.
+          version=$(basename dist/*.whl | cut -d- -f2)
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "Release tag $TAG does not match version $version in pyproject.toml." >&2
+            exit 1
+          fi
+      # twine, the version uv.lock pins (the release group), in an environment of its own.
+      - run: uv run --locked --isolated --only-group release twine check --strict dist/*
+      - name: Test the wheel (every file under src/, then installed)
+        run: qa/test_wheel.sh dist/*.whl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build  # skipped whenever build is
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/${{ github.event.repository.name }}  # PyPI treats - and _ alike
+    permissions:
+      id-token: write  # Trusted Publishing: a short-lived OIDC token instead of a stored secret
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

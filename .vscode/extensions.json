@@ -1,0 +1,4 @@
+{
+  // VS Code offers to install these when the folder is opened.
+  "recommendations": ["charliermarsh.ruff", "ms-python.python", "ms-toolsai.jupyter"]
+}
