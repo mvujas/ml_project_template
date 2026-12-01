@@ -54,7 +54,7 @@ jobs:
           echo "init=true" >>"$GITHUB_OUTPUT"
       # uv runs the script with the Python in .python-version, and the script runs `uv lock`, so
       # the commit has a uv.lock that matches the new name.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: steps.guard.outputs.init == 'true'
         with:
           version: "0.13.6"  # [tool.uv] required-version in pyproject.toml
